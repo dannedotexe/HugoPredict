@@ -179,6 +179,13 @@ botApi.get('/admin/transactions', handle((req) => svc.panelTransactions({
 })));
 
 // Ergebnis einer entschiedenen Prognose pro verknüpftem Discord-Konto (für DMs).
+// Angenommener Prognose-Vorschlag aus Discord → Prognose anlegen
+botApi.post('/markets/proposals', handle((req) => {
+  const r = svc.createFromProposal(req.body || {});
+  const site = (process.env.WEBSITE_URL || '').replace(/\/+$/, '');
+  return { id: r.id, status: r.status, url: site ? `${site}/#/market/${r.id}` : null };
+}));
+
 botApi.get('/markets/:id/results', handle((req) => svc.marketResults(Number(req.params.id))));
 
 botApi.get('/minecraft/payouts', handle(() => ({ payouts: svc.approvedPayouts() })));

@@ -136,6 +136,8 @@ const addColumn = (table, column, def) => {
   if (!db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${def}`);
 };
 addColumn('markets', 'featured', 'INTEGER NOT NULL DEFAULT 0');
+addColumn('markets', 'hidden', 'INTEGER NOT NULL DEFAULT 0');
+addColumn('markets', 'proposal_ref', 'TEXT');
 addColumn('users', 'banned', 'INTEGER NOT NULL DEFAULT 0');
 addColumn('users', 'ban_rule', 'TEXT');
 addColumn('discord_links', 'discord_avatar', 'TEXT');

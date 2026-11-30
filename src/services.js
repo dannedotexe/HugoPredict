@@ -311,6 +311,7 @@ function marketView(m) {
   return {
     id: m.id,
     title: m.title,
+    hidden: !!m.hidden,
     description: m.description,
     category: m.category,
     emoji: m.emoji,
@@ -340,9 +341,9 @@ function recentBidders() {
   return map;
 }
 
-export function listMarkets({ category, status } = {}) {
+export function listMarkets({ category, status } = {}, { admin = false } = {}) {
   const bidders = recentBidders();
-  let rows = db.prepare(`${MARKET_SELECT} ORDER BY m.id DESC`).all().map(marketView)
+  let rows = db.prepare(`${MARKET_SELECT} ${admin ? '' : 'WHERE m.hidden = 0 '}ORDER BY m.id DESC`).all().map(marketView)
     .map((m) => ({ ...m, bidders: bidders.get(m.id)?.names ?? [], bidderCount: bidders.get(m.id)?.count ?? 0 }));
   if (category && category !== 'all') rows = rows.filter((m) => m.category === category);
   if (status === 'open') rows = rows.filter((m) => m.status === 'open');
@@ -351,9 +352,9 @@ export function listMarkets({ category, status } = {}) {
   return rows.sort((a, b) => rank[a.status] - rank[b.status] || b.volume - a.volume);
 }
 
-export function getMarket(id, userId) {
+export function getMarket(id, userId, { admin = false } = {}) {
   const m = db.prepare(`${MARKET_SELECT} WHERE m.id = ?`).get(id);
-  if (!m) throw new AppError('Markt nicht gefunden', 404);
+  if (!m || (m.hidden && !admin)) throw new AppError('Prognose nicht gefunden', 404);
   const view = marketView(m);
 
   const n = view.outcomes.length;
@@ -373,6 +374,19 @@ export function getMarket(id, userId) {
   return { ...view, history, recent, positions };
 }
 
+// Regeln für Prognosen: keine Beleidigungen, kein Mobbing, nichts über Körper/Privatleben echter Spieler
+const BLOCKED = [
+  /\bgay\b/i, /schwuchtel/i, /\bhomo\b/i, /behindert/i, /spast/i, /\bmongo/i, /hurensohn/i, /\bhure\b/i, /fotze/i, /wichser/i, /missgeburt/i,
+  /\bn[i1]gg/i, /\bnazi/i, /\bjude/i, /lutscher/i, /schlampe/i, /opfer\b/i,
+  /\bwiegt\b/i, /\bwie schwer\b/i, /\bgewicht\b/i, /\bfett\b/i, /\bdick\b/i, /\bkg\b/i, /k[öo]rpergr[öo](ss|ß)e/i, /\bfreundin\b/i, /\bfreund\b.*\bhat\b/i,
+];
+export function checkMarketContent(...texts) {
+  const text = texts.flat().filter(Boolean).join(' ');
+  if (BLOCKED.some((re) => re.test(text))) {
+    throw new AppError('Diese Prognose verstößt gegen die Regeln: keine Beleidigungen und keine Wetten über Körper oder Privatleben von Spielern.');
+  }
+}
+
 export function createMarket({ title, description = '', category, emoji, closesAt, b, outcomes }) {
   title = String(title || '').trim();
   if (title.length < 5) throw new AppError('Titel ist zu kurz');
@@ -380,6 +394,7 @@ export function createMarket({ title, description = '', category, emoji, closesA
   const labels = (outcomes || []).map((o) => String(o).trim()).filter(Boolean);
   if (labels.length < 2 || labels.length > 10) throw new AppError('2 bis 10 Outcomes nötig');
   if (new Set(labels.map((l) => l.toLowerCase())).size !== labels.length) throw new AppError('Outcomes müssen unterschiedlich sein');
+  checkMarketContent(title, description, labels);
   const liquidity = Number(b) || DEFAULT_LIQUIDITY;
   if (liquidity < 10 || liquidity > 100000) throw new AppError('Liquidität muss zwischen 10 und 100000 liegen');
   const closes = closesAt ? new Date(closesAt).getTime() : null;
@@ -775,6 +790,7 @@ export function editMarket(marketId, { title, description, category, emoji, clos
   if (!['open', 'closed'].includes(m.status)) throw new AppError('Entschiedene oder stornierte Märkte lassen sich nicht mehr bearbeiten');
   const t = title === undefined ? m.title : String(title).trim();
   if (t.length < 5) throw new AppError('Titel ist zu kurz');
+  checkMarketContent(t, description === undefined ? '' : description);
   const cat = category === undefined ? m.category : category;
   if (!CATEGORIES.includes(cat)) throw new AppError('Ungültige Kategorie');
   let closes = m.closes_at;
@@ -869,4 +885,28 @@ export function myProfile(userId) {
     discord: link ? { id: link.discord_id, name: link.discord_username, avatar: link.discord_avatar ?? null, since: link.created_at } : null,
     rank, profit, stats,
   };
+}
+
+/** Admin: Prognose für alle außer Admins ausblenden (z. B. wegen Regelverstoß). Geld bleibt unberührt. */
+export function setMarketHidden(marketId, hidden) {
+  const r = db.prepare('UPDATE markets SET hidden = ?, featured = 0 WHERE id = ?').run(hidden ? 1 : 0, marketId);
+  if (!r.changes) throw new AppError('Prognose nicht gefunden', 404);
+  return { hidden: !!hidden };
+}
+
+/** Angenommener Vorschlag aus Discord → neue Prognose (einmalig pro Vorschlag). */
+export function createFromProposal({ title, description = '', outcomes, requestedCloseAt, discordSuggestionId, resolutionSource }) {
+  const ref = String(discordSuggestionId || '').slice(0, 80);
+  if (ref) {
+    const existing = db.prepare('SELECT id FROM markets WHERE proposal_ref = ?').get(ref);
+    if (existing) return { id: existing.id, status: 'exists' };
+  }
+  let labels = (outcomes || []).map((o) => String(o).trim()).filter(Boolean);
+  if (labels.length < 2) labels = ['Ja', 'Nein'];
+  const closes = requestedCloseAt && Number.isFinite(new Date(requestedCloseAt).getTime()) && new Date(requestedCloseAt).getTime() > now()
+    ? new Date(requestedCloseAt).toISOString() : null;
+  const desc = [description, resolutionSource ? `Quelle: ${resolutionSource}` : ''].filter(Boolean).join('\n\n');
+  const { id } = createMarket({ title, description: desc, category: 'server', emoji: '💡', closesAt: closes, outcomes: labels });
+  if (ref) db.prepare('UPDATE markets SET proposal_ref = ? WHERE id = ?').run(ref, id);
+  return { id, status: 'created' };
 }

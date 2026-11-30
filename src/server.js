@@ -8,6 +8,7 @@ import { RULES } from './rules.js';
 import { seen, DEVICE_ID } from './ipBan.js';
 import { botState, startBot } from './bot.js';
 import { botApi } from './botApi.js';
+import { startBackups } from './backup.js';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -124,8 +125,8 @@ app.post('/api/logout', handle((req, res) => {
 
 app.get('/api/me', handle((req) => ({ user: req.user ? svc.publicUser(req.user) : null })));
 
-app.get('/api/markets', handle((req) => ({ markets: svc.listMarkets(req.query) })));
-app.get('/api/markets/:id', handle((req) => ({ market: svc.getMarket(Number(req.params.id), req.user?.id) })));
+app.get('/api/markets', handle((req) => ({ markets: svc.listMarkets(req.query, { admin: !!req.user?.isAdmin }) })));
+app.get('/api/markets/:id', handle((req) => ({ market: svc.getMarket(Number(req.params.id), req.user?.id, { admin: !!req.user?.isAdmin }) })));
 app.get('/api/leaderboard', handle((req) => ({ leaders: svc.leaderboard({ period: String(req.query.period || 'all') }) })));
 app.get('/api/players', handle((req) => ({ players: svc.searchPlayers(String(req.query.q || '').slice(0, 30)) })));
 app.get('/api/players/:name', handle((req) => ({ player: svc.playerProfile(req.params.name) })));
@@ -184,6 +185,7 @@ app.get('/api/admin/known-outcomes', handle((req) => (admin(req), { labels: svc.
 app.get('/api/admin/stats', handle((req) => (admin(req), svc.adminStats(botState))));
 app.post('/api/admin/markets/:id/edit', handle((req) => (admin(req), svc.editMarket(Number(req.params.id), req.body))));
 app.get('/api/admin/markets/:id/resolve-preview', handle((req) => (admin(req), svc.resolvePreview(Number(req.params.id), Number(req.query.o)))));
+app.post('/api/admin/markets/:id/hide', handle((req) => (admin(req), svc.setMarketHidden(Number(req.params.id), req.body.hidden !== false))));
 app.post('/api/admin/markets/:id/feature', handle((req) => (admin(req), svc.featureMarket(Number(req.params.id), req.body.on !== false))));
 app.get('/api/admin/users', handle((req) => (admin(req), { users: svc.adminUsers({ q: req.query.q }) })));
 app.get('/api/admin/users/:id', handle((req) => (admin(req), { user: svc.adminUser(Number(req.params.id)) })));
@@ -201,6 +203,7 @@ app.use('/api', (req, res) => res.status(404).json({ error: 'Nicht gefunden' }))
 const port = Number(process.env.PORT || 3000);
 const server = app.listen(port, () => console.log(`HugoPredict läuft auf http://localhost:${port}`));
 const bot = startBot();
+startBackups();
 
 function shutdown(signal) {
   console.log(`${signal} erhalten, fahre herunter…`);

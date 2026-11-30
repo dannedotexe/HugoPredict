@@ -107,10 +107,10 @@ test('markets use the shape the bot expects', async () => {
   assert.deepEqual(m.outcomes, [{ label: 'Ja', price: 0.5 }, { label: 'Nein', price: 0.5 }]);
   assert.equal(m.category, 'Clan Fights');
   // Andere Ausgänge als Ja/Nein kommen mit Namen an
-  const other = svc.createMarket({ title: 'Wie schwer?', category: 'irl', outcomes: ['über 100kg', 'unter 100kg'] });
+  const other = svc.createMarket({ title: 'Wie viele Spieler?', category: 'irl', outcomes: ['über 100', 'unter 100'] });
   const o = (await call('GET', '/markets?status=open&limit=5')).body.markets.find((x) => x.id === String(other.id));
   assert.equal(o.yesPrice, null);
-  assert.deepEqual(o.outcomes.map((x) => x.label), ['über 100kg', 'unter 100kg']);
+  assert.deepEqual(o.outcomes.map((x) => x.label), ['über 100', 'unter 100']);
   assert.equal(o.category, 'Echte Welt');
   svc.cancelMarket(other.id);
   assert.deepEqual((await call('GET', '/markets?status=resolved')).body.markets, []);
@@ -354,4 +354,30 @@ test('Discord-Profilbild: nur von Discords CDN, wird gespeichert und angezeigt',
   // Fremde Adresse wird ignoriert, altes Bild bleibt
   await post('/minecraft/links', { discordId: '444444444444444444', discordUsername: 'ava', minecraftName: 'Avatar_MC', minecraftUuid: 'uuid-ava', discordAvatar: 'https://evil.example/x.png' });
   assert.equal(svc.myProfile(uid).discord.avatar, ok);
+});
+
+test('Regeln für Prognosen, Ausblenden und Vorschläge aus Discord', async () => {
+  assert.throws(() => svc.createMarket({ title: 'Wer gewinnt den Gay Fight?', category: 'clan', outcomes: ['A', 'B'] }), /Regeln/);
+  assert.throws(() => svc.createMarket({ title: 'Wie viel wiegt Steve?', category: 'irl', outcomes: ['Ja', 'Nein'] }), /Regeln/);
+  const { id } = svc.createMarket({ title: 'Gewinnt Clan Nord am Samstag?', category: 'clan', outcomes: ['Ja', 'Nein'] });
+  svc.setMarketHidden(id, true);
+  assert.ok(!svc.listMarkets().some((m) => m.id === id), 'öffentlich ausgeblendet');
+  assert.ok(svc.listMarkets({}, { admin: true }).some((m) => m.id === id), 'Admins sehen sie');
+  assert.throws(() => svc.getMarket(id), /nicht gefunden/);
+  svc.setMarketHidden(id, false);
+  const res = await post('/markets/proposals', { title: 'Kommt bis Sonntag ein neues Event?', outcomes: ['Ja', 'Nein'], discordSuggestionId: 'sug-1' });
+  assert.equal(res.status, 200);
+  assert.equal(res.body.status, 'created');
+  const again = await post('/markets/proposals', { title: 'Kommt bis Sonntag ein neues Event?', outcomes: ['Ja', 'Nein'], discordSuggestionId: 'sug-1' });
+  assert.equal(again.body.id, res.body.id, 'derselbe Vorschlag legt nichts doppelt an');
+});
+
+test('Tägliche Datenbank-Sicherung', async () => {
+  const { backupNow } = await import('../src/backup.js');
+  const r = backupNow('2099-01-01');
+  assert.ok(r.created);
+  const fs = await import('node:fs');
+  assert.ok(fs.statSync(r.file).size > 0);
+  assert.equal(backupNow('2099-01-01').created, false, 'pro Tag nur einmal');
+  fs.rmSync(r.file);
 });

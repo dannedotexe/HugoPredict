@@ -985,7 +985,7 @@ function adminOverviewTab(body, { ov, st }) {
 async function adminMarketsTab(body, { run }) {
   const { markets } = await api('/markets?category=all&status=all');
   const active = markets.filter((m) => m.status === 'open' || m.status === 'closed');
-  const recent = markets.filter((m) => m.status === 'resolved' || m.status === 'cancelled').sort((a, b) => b.createdAt - a.createdAt).slice(0, 5);
+  const recent = markets.filter((m) => m.status === 'resolved' || m.status === 'cancelled').sort((a, b) => b.createdAt - a.createdAt).slice(0, 25);
   const soon = Date.now() + 7 * 86400e3;
   body.innerHTML = `<div class="split-2">
     <section class="panel"><h2>Neue Prognose</h2>
@@ -1042,8 +1042,10 @@ async function adminMarketsTab(body, { run }) {
         </form>
       </div>`).join('') : '<p class="muted">Keine laufenden Prognosen. Leg eine neue an.</p>'}
       ${recent.length ? `<h2 style="margin-top:22px">Zuletzt beendet</h2><div class="feed">${recent.map((m) => `<div class="feed-row">
-        <span aria-hidden="true">${esc(m.emoji)}</span><span>${esc(m.title)}</span>
-        <button class="btn btn-sm" type="button" data-copy-market="${m.id}" style="margin-left:auto">Nochmal</button></div>`).join('')}</div>` : ''}
+        <span aria-hidden="true">${esc(m.emoji)}</span><span>${esc(m.title)}${m.hidden ? ' <span class="tag bad">ausgeblendet</span>' : ''}</span>
+        <span style="margin-left:auto;display:flex;gap:6px">
+          <button class="btn btn-sm" type="button" data-hide-market="${m.id}" data-to="${m.hidden ? 0 : 1}">${m.hidden ? 'Einblenden' : 'Ausblenden'}</button>
+          ${m.hidden ? '' : `<button class="btn btn-sm" type="button" data-copy-market="${m.id}">Nochmal</button>`}</span></div>`).join('')}</div>` : ''}
     </section></div>`;
 
   // Vorlagen und Live-Vorschau
@@ -1087,6 +1089,12 @@ async function adminMarketsTab(body, { run }) {
   loadKnown();
   autoEmoji();
   preview();
+  // Ausblenden: z. B. bei Regelverstoß – für Spieler unsichtbar, Geld bleibt unberührt
+  app.querySelectorAll('[data-hide-market]').forEach((b) => b.onclick = async () => {
+    const hide = b.dataset.to === '1';
+    if (hide && !(await confirmDialog({ title: 'Prognose ausblenden?', body: '<p>Spieler sehen sie dann nicht mehr (auch nicht in der Suche). Einsätze und Gewinne bleiben, wie sie sind.</p>', ok: 'Ausblenden', danger: true }))) return;
+    run(() => api(`/admin/markets/${b.dataset.hideMarket}/hide`, { hidden: hide }), hide ? 'Ausgeblendet' : 'Eingeblendet');
+  });
   // Nochmal: alte Prognose ins Formular übernehmen
   app.querySelectorAll('[data-copy-market]').forEach((b) => b.onclick = () => {
     const m = markets.find((x) => String(x.id) === b.dataset.copyMarket);
