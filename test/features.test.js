@@ -628,3 +628,31 @@ test('MC-Verifiziert: nach Website-Anmeldung oder bei Verknüpfung mit Website-K
   assert.equal(await svc.sweep(guild), 1, 'Alex hat ein Website-Konto');
   assert.ok(roles.get('2').has('MC'));
 });
+
+test('Erinnerung eine Stunde vor Schluss und Wochenrückblick', async () => {
+  const { closingReminder } = require('../src/services/marketFeed');
+  const r = closingReminder({ id: '7', title: 'Gewinnt Clan Nord?', emoji: '⚔️', closesAt: new Date(Date.now() + 30 * 60_000).toISOString() }, { websiteUrl: 'https://x.de' }, { pingRoleId: '99' });
+  const text = JSON.stringify(r);
+  assert.match(text, /Letzte Chance/);
+  assert.match(text, /<@&99>/);
+  assert.match(text, /https:\/\/x\.de\/#\/market\/7/);
+  assert.deepEqual(r.allowedMentions, { roles: ['99'] });
+
+  const { createWeeklyRecap, berlinNow } = require('../src/services/weeklyRecap');
+  assert.equal(berlinNow(new Date('2026-11-29T18:30:00Z')).weekday, 'Sun');
+  const sent = [];
+  const g = {};
+  const channel = { isTextBased: () => true, send: async (p) => sent.push(JSON.stringify(p)) };
+  const recap = createWeeklyRecap({
+    api: { configured: true, getLeaderboard: async () => ({ entries: [{ username: 'Steve', value: 120 }] }), listMarkets: async () => [{ id: '1', title: 'Clan Fight', outcome: 'Nord', volume: 500, resolvedAt: new Date('2026-11-28T12:00:00Z').toISOString() }] },
+    store: { guild: () => g, save() {} }, ctx: { channel: async () => channel }, env: { currency: '$' }, logger: console,
+  });
+  const client = { guilds: { cache: new Map([['G', { id: 'G' }]]) } };
+  await recap.tick(client, { date: new Date('2026-11-28T18:30:00Z') }); // Samstag: nichts
+  assert.equal(sent.length, 0);
+  await recap.tick(client, { date: new Date('2026-11-29T18:30:00Z') }); // Sonntag 19:30 Berlin
+  await recap.tick(client, { date: new Date('2026-11-29T19:30:00Z') }); // nur einmal pro Woche
+  assert.equal(sent.length, 1);
+  assert.match(sent[0], /Steve/);
+  assert.match(sent[0], /Clan Fight/);
+});

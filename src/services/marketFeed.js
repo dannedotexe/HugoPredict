@@ -233,11 +233,30 @@ function createMarketFeed({ api, store, env, ctx, logger, statusService }) {
     }
 
     await notifyResults(guild, feed, resolved);
+    await remindClosing(guild, channel, feed, active);
 
     for (const m of resolved) seenResolved.add(m.id);
     feed.seen.resolved = [...seenResolved].slice(-SEEN_LIMIT);
     feed.initialized.overview = true;
     store.save();
+  }
+
+  /** Eine Stunde vor Schluss: einmal „Letzte Chance“ mit Ping der Rolle „Neue Prognosen“. */
+  async function remindClosing(guild, channel, feed, active) {
+    feed.reminded ??= [];
+    const done = new Set(feed.reminded);
+    const nowMs = Date.now();
+    const pingRoleId = ctx.roleId(guild.id, 'notifyMarkets');
+    for (const m of active) {
+      const closes = m.closesAt ? new Date(m.closesAt).getTime() : NaN;
+      if (m.status !== 'open' || !Number.isFinite(closes) || done.has(m.id)) continue;
+      const left = closes - nowMs;
+      if (left <= 0 || left > REMIND_BEFORE_MS) continue;
+      done.add(m.id);
+      const payload = closingReminder(m, env, { pingRoleId });
+      await channel.send(payload).catch((err) => reportError(guild, `Erinnerung ${m.id}`, err));
+    }
+    feed.reminded = [...done].slice(-SEEN_LIMIT);
   }
 
   async function tick(client) {
@@ -255,4 +274,21 @@ function createMarketFeed({ api, store, env, ctx, logger, statusService }) {
   return { tick, syncGuild };
 }
 
-module.exports = { createMarketFeed, marketCard, marketActions, marketHash, planFeed, priceBar, STATUS_LABELS };
+const REMIND_BEFORE_MS = 60 * 60_000;
+
+/** Karte „⏰ Letzte Chance“ eine Stunde vor Ende einer Prognose. */
+function closingReminder(market, env, { pingRoleId = null } = {}) {
+  const url = market.url || (env.websiteUrl ? `${env.websiteUrl.replace(/\/+$/, '')}/#/market/${market.id}` : null);
+  const payload = card({
+    eyebrow: '⏰ Letzte Chance',
+    title: truncate(`${market.emoji ? `${market.emoji} ` : ''}${market.title}`, 200),
+    intro: `${pingRoleId ? `<@&${pingRoleId}> ` : ''}Diese Prognose schließt ${discordTime(market.closesAt, 'R')} – jetzt noch tippen!`,
+    accent: theme.colors.warning,
+    logo: false,
+    actions: url ? [new ActionRowBuilder().addComponents(new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel('Jetzt tippen').setURL(url))] : [],
+  });
+  payload.allowedMentions = { roles: pingRoleId ? [pingRoleId] : [] };
+  return payload;
+}
+
+module.exports = { closingReminder, createMarketFeed, marketCard, marketActions, marketHash, planFeed, priceBar, STATUS_LABELS };

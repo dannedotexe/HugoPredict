@@ -24,6 +24,7 @@ const { loadCommands, loadInteractionHandlers } = require('./registry');
 const { createStatusService } = require('./services/status');
 const { createMarketFeed } = require('./services/marketFeed');
 const { createStatsService } = require('./services/stats');
+const { createWeeklyRecap } = require('./services/weeklyRecap');
 const { createWelcomeService } = require('./services/welcome');
 const { createSupportVoiceService } = require('./services/supportVoice');
 const { createIdeasForumService } = require('./services/ideasForum');
@@ -267,6 +268,9 @@ function wire({ stats, welcome, membersIntent }) {
     every(15_000, status.tick, 'Status');
     every(env.marketFeedIntervalSeconds * 1000, marketFeed.tick, 'Prognosen');
     every(60 * 60_000, stats.tick, 'Statistik');
+    // Sonntags ab 18 Uhr: Wochenrückblick in #ankündigungen (prüft alle 15 Minuten)
+    const recap = createWeeklyRecap({ api, store, ctx, env, logger });
+    every(15 * 60_000, (c) => recap.tick(c), 'Wochenrückblick');
     // Wird der „Server Members Intent“ später freigeschaltet, startet der Bot neu, um ihn zu nutzen.
     // pm2 bzw. systemd starten den Prozess automatisch wieder.
     if (!membersIntent) {

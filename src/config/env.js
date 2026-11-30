@@ -51,7 +51,7 @@ const env = {
   apiUrl: url('HUGO_API_URL'),
   apiKey: str('HUGO_API_KEY'),
   apiTimeoutMs: int('HUGO_API_TIMEOUT_MS', 8000, { min: 1000, max: 60000 }),
-  marketCreationEnabled: bool('MARKET_CREATION_ENABLED', false),
+  marketCreationEnabled: bool('MARKET_CREATION_ENABLED', true),
 
   // Gehandelt wird mit HugoSMP-Geld ($), wie auf der Website. Frühere Werte („HC“, „HugoCoins“) werden zu $.
   currency: ((v) => (['HC', 'HugoCoins'].includes(v) ? '$' : v))(str('CURRENCY_NAME', '$')),
