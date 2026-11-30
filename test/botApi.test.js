@@ -208,7 +208,8 @@ test('Discord-Befehle: Guthaben, Portfolio, Verlauf und Rangliste über die Verk
   const lb = await call('GET', '/leaderboards/all-time?limit=5');
   assert.equal(lb.status, 200);
   assert.ok(Array.isArray(lb.body.entries));
-  assert.equal((await call('GET', '/leaderboards/weekly')).status, 404);
+  assert.equal((await call('GET', '/leaderboards/weekly')).status, 200, 'Wochen-Rangliste für den Rückblick');
+  assert.equal((await call('GET', '/leaderboards/accuracy')).status, 404);
 });
 
 test('Admin-Panel: Kennzahlen, Nutzer, Märkte und Transaktionen nur mit Schlüssel', async () => {
