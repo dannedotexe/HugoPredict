@@ -156,8 +156,18 @@ botApi.get('/users/discord/:discordId/transactions', handle((req, res) => {
 
 // Die Website führt eine Rangliste nach Gewinn seit Beginn. Andere Arten gibt es (noch) nicht.
 botApi.get('/leaderboards/:type', handle((req) => {
-  if (req.params.type !== 'all-time') throw new svc.AppError('Diese Rangliste gibt es auf der Website noch nicht', 404);
   const limit = Math.min(Math.max(Number(req.query.limit) || 10, 1), 25);
+  // Woche: Gewinn aus Prognosen, die in den letzten 7 Tagen entschieden wurden (für den Wochenrückblick)
+  if (req.params.type === 'weekly') {
+    return {
+      period: 'Diese Woche',
+      generatedAt: new Date().toISOString(),
+      entries: svc.leaderboard({ period: 'week' }).slice(0, limit).map((e, i) => ({
+        rank: i + 1, username: e.mcName ?? e.username, value: e.profit, detail: `${e.markets} Prognose${e.markets === 1 ? '' : 'n'}`,
+      })),
+    };
+  }
+  if (req.params.type !== 'all-time') throw new svc.AppError('Diese Rangliste gibt es auf der Website noch nicht', 404);
   return {
     period: 'Seit Beginn',
     generatedAt: new Date().toISOString(),
