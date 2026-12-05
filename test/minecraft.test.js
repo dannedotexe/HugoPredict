@@ -503,3 +503,30 @@ test('Microsoft-Login scheitert vor dem Spawn → Bot versucht es später erneut
   assert.equal(world.bots.length, 2, 'zweiter Versuch nach dem gescheiterten Login');
   assert.match(mc.info().lastError ?? '', /^$|profile data/);
 });
+
+test('Verbindungsaufbau hängt (Server startet neu) → Abbruch und neuer Versuch; Kick-Grund lesbar', async (t) => {
+  const world = fakeWorld();
+  const original = world.createBot;
+  let hangFirst = true;
+  world.createBot = (opts) => {
+    if (!hangFirst) return original(opts);
+    hangFirst = false;
+    const bot = new EventEmitter();
+    bot.end = () => {}; // kein spawn, kein end, kein error
+    world.bots.push(bot);
+    return bot;
+  };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hm-mc-'));
+  const mc = createMinecraftService({
+    config, api: fakeApi(), dataDir: dir, createBot: world.createBot, report: () => {},
+    logger: { info() {}, warn() {}, error() {} }, chatDelayMs: 0, settleMs: 5, payoutCheckMs: 5, commandWaitMs: 20,
+    spawnDelayMs: 0, balanceTimeoutMs: 300, reconnectMs: 20, connectTimeoutMs: 50, lookupUuid: async () => null,
+  });
+  t.after(() => mc.stop());
+  mc.start();
+  await until(() => mc.state.online);
+  assert.equal(world.bots.length, 2);
+  const nbt = { type: 'compound', value: { color: { type: 'string', value: 'red' }, text: { type: 'string', value: 'Diese Welt wird gerade neugestartet.' } } };
+  world.bots[1].emit('kicked', nbt);
+  assert.equal(mc.info().lastError, 'Gekickt: Diese Welt wird gerade neugestartet.');
+});

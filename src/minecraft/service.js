@@ -24,7 +24,8 @@ const { reconcile, payoutMatches } = require('./ledger');
  */
 
 const fill = (template, vars) => template.replace(/\{(\w+)\}/g, (all, k) => (vars[k] === undefined ? all : String(vars[k])));
-const plain = (v) => (typeof v === 'string' ? v : JSON.stringify(v ?? '')).slice(0, 300);
+// Kick-Gründe kommen oft als NBT/JSON-Textkomponente – als lesbaren Text zeigen.
+const plain = (v) => (componentText(v) || (typeof v === 'string' ? v : JSON.stringify(v ?? ''))).replace(/\s+/g, ' ').trim().slice(0, 300);
 
 /**
  * UUID eines Minecraft-Namens bei Mojang nachschlagen. Nötig, weil HugoSMP mehrere
@@ -52,7 +53,7 @@ async function mojangUuid(name) {
   return null;
 }
 
-function createMinecraftService({ config: baseConfig, api, logger, report, dataDir, createBot, chatDelayMs = 1100, settleMs = 1500, payoutCheckMs = 2500, reconnectMs = 15_000, commandWaitMs = 2500, spawnDelayMs = 5000, balanceTimeoutMs = 6000, lookupUuid = mojangUuid, viewer = null }) {
+function createMinecraftService({ config: baseConfig, api, logger, report, dataDir, createBot, chatDelayMs = 1100, settleMs = 1500, payoutCheckMs = 2500, reconnectMs = 15_000, commandWaitMs = 2500, spawnDelayMs = 5000, balanceTimeoutMs = 6000, lookupUuid = mojangUuid, viewer = null, connectTimeoutMs = 90_000 }) {
   const persisted = new Store(dataDir, { fileName: 'minecraft.json' });
   const db = (persisted.data.minecraft ??= { outbox: {}, payouts: {}, links: {}, lastBalance: null });
   // Im /panel geänderte Einstellungen gelten vor der .env und bleiben nach Neustarts erhalten.
@@ -66,6 +67,7 @@ function createMinecraftService({ config: baseConfig, api, logger, report, dataD
   let stopped = false;
   let reconnectDelay = reconnectMs;
   let reconnectTimer = null;
+  let reconnectPending = false;
   let claims = [];
   let settleTimer = null;
   let balanceWaiter = null;
@@ -530,8 +532,21 @@ function createMinecraftService({ config: baseConfig, api, logger, report, dataD
       return;
     }
     bot = b;
+    // Hängt der Verbindungsaufbau (z. B. Server startet gerade neu), kommt weder „spawn“
+    // noch „end“ – dann abbrechen und neu versuchen, statt für immer „verbindet…“ zu bleiben.
+    const watchdog = setTimeout(() => {
+      if (state.online || bot !== b || b.hpRetryScheduled) return;
+      b.hpRetryScheduled = true;
+      state.connecting = false;
+      state.lastError = 'Verbindungsaufbau hängt – neuer Versuch';
+      bot = null;
+      try { b.end?.(); } catch { /* egal */ }
+      scheduleReconnect();
+    }, connectTimeoutMs);
+    watchdog.unref?.();
 
     b.once('spawn', async () => {
+      clearTimeout(watchdog);
       state.connecting = false;
       state.online = true;
       state.since = new Date();
@@ -612,6 +627,7 @@ function createMinecraftService({ config: baseConfig, api, logger, report, dataD
       }
     });
     b.once('end', (reason) => {
+      clearTimeout(watchdog);
       viewer?.detach(b);
       state.online = false;
       state.connecting = false;
@@ -626,7 +642,8 @@ function createMinecraftService({ config: baseConfig, api, logger, report, dataD
   function scheduleReconnect() {
     if (stopped) return;
     clearTimeout(reconnectTimer);
-    reconnectTimer = setTimeout(connect, reconnectDelay);
+    reconnectPending = true;
+    reconnectTimer = setTimeout(() => { reconnectPending = false; connect(); }, reconnectDelay);
     reconnectTimer.unref?.();
     reconnectDelay = Math.min(reconnectDelay * 2, 5 * 60_000);
   }
@@ -643,6 +660,10 @@ function createMinecraftService({ config: baseConfig, api, logger, report, dataD
     persisted.save();
     connect();
     intervals.push(setInterval(() => flushOutbox(), 60_000));
+    // Sicherheitsnetz: offline, kein Versuch läuft und keiner geplant → neu verbinden.
+    intervals.push(setInterval(() => {
+      if (!stopped && !state.online && !state.connecting && !bot && !reconnectPending) scheduleReconnect();
+    }, 2 * 60_000));
     // Alle 10 Minuten den Kontostand auffrischen (Deckungsanzeige auf der Website)
     intervals.push(setInterval(() => refreshBalance().catch(() => {}), 10 * 60_000));
     // Alle 20 s: Nach einem Website-Neustart (z. B. Update) steht sie so höchstens kurz auf „offline“.
