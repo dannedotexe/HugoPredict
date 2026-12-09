@@ -4,6 +4,7 @@ const { ActionRowBuilder, ButtonBuilder, ButtonStyle, ModalBuilder, TextInputBui
 const { embeds, truncate, discordTime } = require('../lib/embeds');
 const { replyPrivate } = require('../lib/respond');
 const mod = require('../lib/moderation');
+const { inviteFor } = require('../services/modActions');
 
 const RETRY_AFTER_MS = 7 * 24 * 60 * 60_000; // nach Ablehnung: neuer Antrag frühestens in 7 Tagen
 const appeals = (store, guildId) => (store.guild(guildId).moderation.appeals ??= {});
@@ -23,13 +24,6 @@ async function bannedIn(client, guildId, userId) {
   const ban = await guild.bans.fetch(userId).catch(() => null);
   if (!ban) return { error: 'Du bist auf diesem Server nicht (mehr) gebannt.' };
   return { guild };
-}
-
-async function inviteFor(guild) {
-  const ch = guild.rulesChannel ?? guild.systemChannel ?? guild.channels.cache.find((c) => c.isTextBased?.() && !c.isThread?.() && c.permissionsFor(guild.members.me)?.has('CreateInstantInvite'));
-  if (!ch) return null;
-  const inv = await guild.invites.create(ch, { maxAge: 7 * 24 * 3600, maxUses: 1, unique: true, reason: 'Entbannungsantrag angenommen' }).catch(() => null);
-  return inv?.url ?? null;
 }
 
 module.exports = {

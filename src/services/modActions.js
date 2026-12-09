@@ -2,11 +2,22 @@
 
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
 const mod = require('../lib/moderation');
+const { embeds } = require('../lib/embeds');
 
 /** Knopf „Entbannung beantragen“ für die Bann-Nachricht (funktioniert in der DM). */
 const appealRow = (guildId) => new ActionRowBuilder().addComponents(
   new ButtonBuilder().setCustomId(`hm:appeal:open:${guildId}`).setLabel('Entbannung beantragen').setStyle(ButtonStyle.Primary),
 );
+
+/** Einmal-Einladung (7 Tage gültig) für Entbannte. */
+async function inviteFor(guild) {
+  const me = guild.members.me;
+  const ok = (c) => c && c.isTextBased?.() && !c.isThread?.() && c.permissionsFor?.(me)?.has('CreateInstantInvite');
+  const ch = [guild.rulesChannel, guild.systemChannel].find(ok) ?? guild.channels.cache.find(ok);
+  if (!ch) return null;
+  const inv = await guild.invites.create(ch, { maxAge: 7 * 24 * 3600, maxUses: 1, unique: true, reason: 'Entbannt' }).catch(() => null);
+  return inv?.url ?? null;
+}
 
 /**
  * Gemeinsame Moderationsschritte für /mod, Meldungen und Auto-Mod:
@@ -73,7 +84,11 @@ function createModActions({ store, ctx, logger }) {
           }
         }
         mod.clearTempBan(store, guild.id, t.userId);
-        const entry = mod.recordCase(store, guild.id, { action: 'unban', targetId: t.userId, moderatorId: guild.members.me?.id ?? client.user.id, reason: `Zeitbann aus Fall #${t.case} abgelaufen` });
+        // Person informieren und direkt wieder einladen
+        const invite = await inviteFor(guild);
+        const user = await client.users.fetch(t.userId).catch(() => null);
+        const dm = await user?.send({ embeds: [embeds.success('Dein Bann ist abgelaufen', `Du bist auf **${guild.name}** wieder entbannt.${invite ? `\nHier kannst du wieder beitreten: ${invite}` : ''}\nBitte halte dich an die Regeln.`)] }).then(() => true).catch(() => false) ?? false;
+        const entry = mod.recordCase(store, guild.id, { action: 'unban', targetId: t.userId, moderatorId: guild.members.me?.id ?? client.user.id, reason: `Zeitbann aus Fall #${t.case} abgelaufen${invite ? ' – Einladung geschickt' : ''}`, dm });
         await logCase(guild, entry);
       }
     }
@@ -82,4 +97,4 @@ function createModActions({ store, ctx, logger }) {
   return { warn, ban, escalate, sweepTempBans };
 }
 
-module.exports = { createModActions, appealRow };
+module.exports = { createModActions, appealRow, inviteFor };

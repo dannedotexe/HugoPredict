@@ -65,7 +65,11 @@ test('Zeitbann wird nach Ablauf automatisch aufgehoben und protokolliert', async
   const { guild, bans, ctx, audits } = fakeGuild();
   const actions = createModActions({ store, ctx, logger });
   await actions.ban(guild, fakeUser(), { moderatorId: 'M', reason: 'x', durationMs: 24 * 3600_000 });
-  const client = { user: { id: 'BOT' }, guilds: { cache: new Map([['G', guild]]) } };
+  const invited = fakeUser();
+  guild.rulesChannel = { isTextBased: () => true, isThread: () => false, permissionsFor: () => ({ has: () => true }) };
+  guild.channels = { cache: new Map() };
+  guild.invites = { create: async () => ({ url: 'https://discord.gg/neu123' }) };
+  const client = { user: { id: 'BOT' }, guilds: { cache: new Map([['G', guild]]) }, users: { fetch: async () => invited } };
   await actions.sweepTempBans(client);
   assert.ok(bans.has('U'), 'noch nicht fällig');
   mod.tempBans(store, 'G').U.until = new Date(Date.now() - 1000).toISOString();
@@ -74,6 +78,7 @@ test('Zeitbann wird nach Ablauf automatisch aufgehoben und protokolliert', async
   assert.equal(mod.tempBans(store, 'G').U, undefined);
   assert.equal(mod.casesFor(store, 'G', 'U').at(-1).action, 'unban');
   assert.ok(audits.some((a) => /Bann aufgehoben/.test(a.title)));
+  assert.match(invited.dms.at(-1).embeds[0].toJSON().description, /discord\.gg\/neu123/);
   // Dauerhafter Bann legt keinen Zeitbann an
   await actions.ban(guild, fakeUser('V'), { moderatorId: 'M', reason: 'x' });
   assert.equal(mod.tempBans(store, 'G').V, undefined);
