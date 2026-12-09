@@ -41,7 +41,7 @@ test('Moderation: Fälle werden fortlaufend nummeriert und je Person abrufbar', 
   mod.caseEmbed(b).toJSON();
   mod.noticeEmbed(b, 'HugoPredict').toJSON();
   const h = mod.historyEmbed({ username: 'u' }, mod.casesFor(store, 'G', 'U1')).toJSON();
-  assert.match(h.fields[0].value, /2 Eintrag.*1 Verwarnung/);
+  assert.match(h.fields[0].value, /2 Eintrag.*1 gültige Verwarnung/);
   assert.equal(mod.humanDuration(3600000), '1 Stunde');
 });
 
@@ -127,4 +127,20 @@ test('/blacklist sperrt Discord und Website-Konto mit Paragraf', async () => {
   assert.match(calls.find((c) => c[0] === 'dm')[1], /Verstoß gegen §3\.4.*Konto auf der Website ist ebenfalls gesperrt/);
   assert.equal(g.moderation.cases[0].paragraph, '3.4');
   assert.match(JSON.stringify(reply), /Gebannt.*Gesperrt: \*\*AltMC\*\*/);
+});
+
+test('Verwarnung aufheben: neueste oder per Fallnummer, bleibt im Verlauf, zählt nicht mehr', () => {
+  const store = new Store(fs.mkdtempSync(path.join(os.tmpdir(), 'hm-unwarn-')));
+  const w1 = mod.recordCase(store, 'G', { action: 'warn', targetId: 'U', moderatorId: 'M', reason: 'Spam' });
+  const t = mod.recordCase(store, 'G', { action: 'timeout', targetId: 'U', moderatorId: 'M', reason: 'x', durationMs: 600000 });
+  const w2 = mod.recordCase(store, 'G', { action: 'warn', targetId: 'U', moderatorId: 'M', reason: 'Beleidigung' });
+  assert.equal(mod.revokeWarning(store, 'G', 'U', null, { by: 'A', reason: 'Fehler' }).case.number, w2.number);
+  assert.match(mod.revokeWarning(store, 'G', 'U', t.number, { by: 'A', reason: 'x' }).error, /keine Verwarnung/);
+  assert.match(mod.revokeWarning(store, 'G', 'U', w2.number, { by: 'A', reason: 'x' }).error, /bereits/);
+  assert.equal(mod.revokeWarning(store, 'G', 'U', w1.number, { by: 'A', reason: 'x' }).case.number, w1.number);
+  assert.match(mod.revokeWarning(store, 'G', 'U', null, { by: 'A', reason: 'x' }).error, /keine gültige/);
+  assert.equal(mod.activeWarnings(store, 'G', 'U').length, 0);
+  const h = mod.historyEmbed({ username: 'u' }, mod.casesFor(store, 'G', 'U')).toJSON();
+  assert.match(h.description, /~~#\d+ Verwarnung~~ \*\(aufgehoben\)\*/);
+  assert.match(h.fields[0].value, /0 gültige Verwarnung/);
 });

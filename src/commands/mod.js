@@ -16,6 +16,9 @@ const data = new SlashCommandBuilder()
   .setDescription('Moderationswerkzeuge')
   .setDefaultMemberPermissions(PermissionFlagsBits.ModerateMembers)
   .addSubcommand((s) => s.setName('verwarnen').setDescription('Verwarnung aussprechen').addUserOption(userOption).addStringOption(reasonOption).addStringOption(paragraphOption(false)))
+  .addSubcommand((s) => s.setName('verwarnung-aufheben').setDescription('Verwarnung zurücknehmen (bleibt durchgestrichen im Verlauf)').addUserOption(userOption)
+    .addStringOption(reasonOption)
+    .addIntegerOption((o) => o.setName('fall').setDescription('Fallnummer aus /mod verlauf – leer = neueste Verwarnung').setMinValue(1)))
   .addSubcommand((s) => s.setName('timeout').setDescription('Person vorübergehend stummschalten').addUserOption(userOption)
     .addIntegerOption((o) => o.setName('dauer').setDescription('Dauer').setRequired(true).addChoices(...mod.TIMEOUTS))
     .addStringOption(reasonOption).addStringOption(paragraphOption(false)))
@@ -29,7 +32,7 @@ const data = new SlashCommandBuilder()
   .addSubcommand((s) => s.setName('verlauf').setDescription('Moderationsverlauf einer Person anzeigen').addUserOption(userOption));
 
 const ACTION_BY_SUB = {
-  verwarnen: 'warn', timeout: 'timeout', 'timeout-aufheben': 'untimeout', kicken: 'kick', bannen: 'ban', entbannen: 'unban',
+  verwarnen: 'warn', 'verwarnung-aufheben': 'unwarn', timeout: 'timeout', 'timeout-aufheben': 'untimeout', kicken: 'kick', bannen: 'ban', entbannen: 'unban',
 };
 
 module.exports = {
@@ -63,6 +66,16 @@ module.exports = {
 
     const problem = mod.checkTarget(action, { actor, target, me, guild });
     if (problem) return replyPrivate(interaction, { embeds: [embeds.error('Aktion nicht möglich', problem)] });
+    if (action === 'unwarn') {
+      const res = mod.revokeWarning(deps.store, guild.id, user.id, interaction.options.getInteger('fall'), { by: actor.id, reason });
+      if (res.error) return replyPrivate(interaction, { embeds: [embeds.info('Nicht möglich', res.error)] });
+      const entry = mod.recordCase(deps.store, guild.id, { action, targetId: user.id, moderatorId: actor.id, reason, revokes: res.case.number });
+      const log = { title: `Fall #${entry.number} · Verwarnung #${res.case.number} aufgehoben`, fields: mod.caseEmbed(entry).data.fields, color: mod.ACTIONS.unwarn.color };
+      await deps.ctx.audit(guild, 'moderation', log);
+      user.send({ embeds: [embeds.success('Verwarnung aufgehoben', `Deine Verwarnung auf **${guild.name}** (Fall #${res.case.number}) wurde zurückgenommen.\n**Grund:** ${reason}`)] }).catch(() => {});
+      const left = mod.activeWarnings(deps.store, guild.id, user.id).length;
+      return replyPrivate(interaction, { embeds: [embeds.success('Verwarnung aufgehoben', `Fall #${res.case.number} von <@${user.id}> gilt nicht mehr. Noch gültige Verwarnungen: **${left}**.`)] });
+    }
     if (action === 'untimeout' && !target.isCommunicationDisabled()) {
       return replyPrivate(interaction, { embeds: [embeds.info('Kein Timeout aktiv', 'Für diese Person läuft derzeit kein Timeout.')] });
     }
