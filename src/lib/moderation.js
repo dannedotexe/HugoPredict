@@ -30,7 +30,21 @@ const BAN_DELETE = [
   { name: 'Letzte 7 Tage', value: 604_800 },
 ];
 
-const humanDuration = (ms) => TIMEOUTS.find((t) => t.value === ms)?.name ?? `${Math.round(ms / 60_000)} Minuten`;
+const DAY = 24 * 60 * 60_000;
+// Zeitbann (/mod bannen dauer); leer = dauerhaft
+const BAN_DURATIONS = [
+  { name: '1 Tag', value: DAY },
+  { name: '3 Tage', value: 3 * DAY },
+  { name: '7 Tage', value: 7 * DAY },
+  { name: '30 Tage', value: 30 * DAY },
+];
+// Verwarnungen zählen 30 Tage; 3 gültige Verwarnungen → 30 Tage Bann
+const WARN_TTL_MS = 30 * DAY;
+const ESCALATE_AT = 3;
+const ESCALATE_BAN_MS = 30 * DAY;
+
+const humanDuration = (ms) => [...TIMEOUTS, ...BAN_DURATIONS].find((t) => t.value === ms)?.name
+  ?? (ms >= DAY ? `${Math.round(ms / DAY)} Tage` : `${Math.round(ms / 60_000)} Minuten`);
 
 /**
  * Prüft, ob `actor` die Aktion an `target` (GuildMember oder null) ausführen darf.
@@ -70,7 +84,25 @@ function recordCase(store, guildId, data) {
 const casesFor = (store, guildId, userId) => store.guild(guildId).moderation.cases.filter((c) => c.targetId === userId);
 
 /** Noch gültige Verwarnungen einer Person (älteste zuerst). */
-const activeWarnings = (store, guildId, userId) => casesFor(store, guildId, userId).filter((c) => c.action === 'warn' && !c.revoked);
+const warnExpired = (c, now = Date.now()) => now - Date.parse(c.at) > WARN_TTL_MS;
+const activeWarnings = (store, guildId, userId, now = Date.now()) => casesFor(store, guildId, userId)
+  .filter((c) => c.action === 'warn' && !c.revoked && !c.escalated && !warnExpired(c, now));
+
+// --- Zeitbanne --------------------------------------------------------------
+const tempBans = (store, guildId) => (store.guild(guildId).moderation.tempBans ??= {});
+function addTempBan(store, guildId, userId, durationMs, caseNumber) {
+  tempBans(store, guildId)[userId] = { until: new Date(Date.now() + durationMs).toISOString(), case: caseNumber };
+  store.save();
+}
+function clearTempBan(store, guildId, userId) {
+  const t = tempBans(store, guildId);
+  if (!t[userId]) return false;
+  delete t[userId];
+  store.save();
+  return true;
+}
+const dueTempBans = (store, guildId, now = Date.now()) => Object.entries(tempBans(store, guildId))
+  .filter(([, t]) => Date.parse(t.until) <= now).map(([userId, t]) => ({ userId, ...t }));
 
 /**
  * Hebt eine Verwarnung auf (Fallnummer oder – ohne Nummer – die neueste gültige).
@@ -83,6 +115,7 @@ function revokeWarning(store, guildId, userId, number, { by, reason }) {
   if (!c) return { error: `Fall #${number} gehört nicht zu dieser Person.` };
   if (c.action !== 'warn') return { error: `Fall #${number} ist keine Verwarnung.` };
   if (c.revoked) return { error: `Fall #${number} wurde bereits aufgehoben.` };
+  if (c.escalated || warnExpired(c)) return { error: `Fall #${number} zählt schon nicht mehr (abgelaufen oder zu einem Bann geführt).` };
   c.revoked = { by, reason, at: new Date().toISOString() };
   store.save();
   return { case: c };
@@ -119,10 +152,11 @@ function historyEmbed(user, cases) {
   if (!cases.length) return e.setDescription('Für diese Person liegen keine Einträge vor.');
   const lines = cases.slice(-15).reverse().map((c) => {
     const head = `#${c.number} ${ACTIONS[c.action].label}`;
-    return `${c.revoked ? `~~${head}~~ *(aufgehoben)*` : `**${head}**`} · ${discordTime(c.at, 'd')} · <@${c.moderatorId}>${c.paragraph ? ` · §${c.paragraph}` : ''}\n${truncate(c.reason, 150)}`;
+    const off = c.action === 'warn' && (c.revoked ? 'aufgehoben' : c.escalated ? `→ Bann #${c.escalated}` : warnExpired(c) ? 'abgelaufen' : null);
+    return `${off ? `~~${head}~~ *(${off})*` : `**${head}**`} · ${discordTime(c.at, 'd')} · <@${c.moderatorId}>${c.paragraph ? ` · §${c.paragraph}` : ''}\n${truncate(c.reason, 150)}`;
   });
   return e.setDescription(truncate(lines.join('\n\n'), 4000))
-    .addFields({ name: 'Gesamt', value: `${cases.length} Eintrag/Einträge, davon ${cases.filter((c) => c.action === 'warn' && !c.revoked).length} gültige Verwarnung(en)`, inline: false });
+    .addFields({ name: 'Gesamt', value: `${cases.length} Eintrag/Einträge, davon ${cases.filter((c) => c.action === 'warn' && !c.revoked && !c.escalated && !warnExpired(c)).length} gültige Verwarnung(en) (zählen 30 Tage, ab ${ESCALATE_AT} → 30 Tage Bann)`, inline: false });
 }
 
-module.exports = { ACTIONS, TIMEOUTS, BAN_DELETE, checkTarget, recordCase, casesFor, activeWarnings, revokeWarning, caseEmbed, noticeEmbed, historyEmbed, humanDuration };
+module.exports = { ACTIONS, TIMEOUTS, BAN_DELETE, BAN_DURATIONS, WARN_TTL_MS, ESCALATE_AT, ESCALATE_BAN_MS, warnExpired, tempBans, addTempBan, clearTempBan, dueTempBans, checkTarget, recordCase, casesFor, activeWarnings, revokeWarning, caseEmbed, noticeEmbed, historyEmbed, humanDuration };

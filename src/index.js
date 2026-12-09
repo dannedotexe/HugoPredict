@@ -33,7 +33,9 @@ const { createBotRoleService } = require('./services/botRole');
 const { createOgRoleService } = require('./services/ogRole');
 const { createMemberRoleService } = require('./services/memberRole');
 const { createMcVerifiedService } = require('./services/mcVerified');
-const { resolveIntents, membersIntentAllowed } = require('./lib/intents');
+const { resolveIntents, membersIntentAllowed, messageContentAllowed } = require('./lib/intents');
+const { createModActions } = require('./services/modActions');
+const { createAutomod } = require('./services/automod');
 const { createMinecraftService } = require('./minecraft/service');
 const { createActivityLog, instrument } = require('./services/activityLog');
 const { syncRoleIcons } = require('./setup/setupServer');
@@ -83,6 +85,7 @@ const minecraft = env.minecraft.enabled
   })
   : null;
 
+const modActions = createModActions({ store, ctx, logger });
 const status = createStatusService({ api, store, env, logger, minecraft });
 const marketFeed = createMarketFeed({ api, store, env, ctx, logger, statusService: status });
 
@@ -99,6 +102,7 @@ try {
 const deps = {
   env, api, store, ctx, logger, limiter, locks, minecraft, viewer, activity, version,
   services: {
+    modActions,
     status,
     marketFeed,
     // Neustart über /panel: sauber beenden, pm2 startet den Prozess neu.
@@ -161,15 +165,22 @@ async function handleComponent(interaction) {
   if (parts[0] !== 'hm') return; // z. B. Bestätigungs-Buttons mit eigenem Collector
   const handler = handlers.get(parts[1]);
   if (!handler) return;
-  if (!interaction.inCachedGuild()) return;
+  // Nur Handler mit `dm: true` (z. B. Entbannungsantrag aus der Bann-DM) laufen außerhalb des Servers.
+  if (!interaction.inCachedGuild() && !handler.dm) return;
   await handler.handle(interaction, deps, parts.slice(2));
 }
 
 /** Registriert alle Event-Handler am Client. */
-function wire({ stats, welcome, membersIntent }) {
+function wire({ stats, welcome, membersIntent, messageContent }) {
+  // Auto-Mod (Spam, fremde Einladungen, Massen-Pings, Caps) – braucht den „Message Content Intent“
+  if (messageContent) {
+    const automod = createAutomod({ ctx, logger, modActions });
+    client.on(Events.MessageCreate, (message) => automod.onMessage(message).catch((err) => logger.warn('Auto-Mod:', err.message)));
+  }
+
   client.on(Events.InteractionCreate, async (interaction) => {
     try {
-      if (interaction.isChatInputCommand()) await handleCommand(interaction);
+      if (interaction.isChatInputCommand() || interaction.isMessageContextMenuCommand()) await handleCommand(interaction);
       else if (interaction.isButton() || interaction.isModalSubmit() || interaction.isStringSelectMenu()) await handleComponent(interaction);
     } catch (err) {
       logger.error(`Interaktion ${interaction.isChatInputCommand() ? `/${interaction.commandName}` : interaction.customId} fehlgeschlagen:`, err);
@@ -247,6 +258,7 @@ function wire({ stats, welcome, membersIntent }) {
 
   client.once(Events.ClientReady, async (c) => {
     if (!membersIntent) logger.warn('„Server Members Intent“ nicht freigegeben – Begrüßung und Teile der Statistik sind deaktiviert.');
+    if (!messageContent) logger.warn('„Message Content Intent“ nicht freigegeben – Auto-Mod ist aus.');
     logger.info(`Eingeloggt als ${c.user.tag} auf ${c.guilds.cache.size} Server(n).`);
     if (!api.configured) logger.warn('Website-API nicht konfiguriert (HUGO_API_URL/HUGO_API_KEY) – Konto- und Prognosefunktionen sind deaktiviert.');
     if (env.guildId && !c.guilds.cache.has(env.guildId)) logger.warn(`Bot ist nicht auf dem Server DISCORD_GUILD_ID=${env.guildId}.`);
@@ -268,15 +280,17 @@ function wire({ stats, welcome, membersIntent }) {
     every(15_000, status.tick, 'Status');
     every(env.marketFeedIntervalSeconds * 1000, marketFeed.tick, 'Prognosen');
     every(60 * 60_000, stats.tick, 'Statistik');
+    // Zeitbanne (auch der automatische 30-Tage-Bann) automatisch aufheben
+    every(60_000, (c) => modActions.sweepTempBans(c), 'Zeitbanne');
     // Sonntags ab 18 Uhr: Wochenrückblick in #ankündigungen (prüft alle 15 Minuten)
     const recap = createWeeklyRecap({ api, store, ctx, env, logger });
     every(15 * 60_000, (c) => recap.tick(c), 'Wochenrückblick');
     // Wird der „Server Members Intent“ später freigeschaltet, startet der Bot neu, um ihn zu nutzen.
     // pm2 bzw. systemd starten den Prozess automatisch wieder.
-    if (!membersIntent) {
+    if (!membersIntent || !messageContent) {
       intervals.push(setInterval(async () => {
-        if (await membersIntentAllowed(env.discordToken)) {
-          logger.info('„Server Members Intent“ wurde freigeschaltet – Neustart, um ihn zu aktivieren.');
+        if ((!membersIntent && await membersIntentAllowed(env.discordToken)) || (!messageContent && await messageContentAllowed(env.discordToken))) {
+          logger.info('Ein Intent wurde freigeschaltet – Neustart, um ihn zu aktivieren.');
           shutdown('Intent-Freigabe', 1);
         }
       }, 10 * 60_000));
@@ -305,13 +319,14 @@ process.on('SIGINT', () => shutdown('SIGINT'));
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 
 async function main() {
-  const { intents, members: membersIntent } = await resolveIntents(env.discordToken);
+  const { intents, members: membersIntent, messageContent } = await resolveIntents(env.discordToken);
   client = new Client({ intents });
   deps.membersIntent = membersIntent;
   const stats = createStatsService({ store, ctx, logger, membersIntent });
   const welcome = createWelcomeService({ store, env, logger, ctx });
   deps.services.stats = stats;
-  wire({ stats, welcome, membersIntent });
+  deps.messageContent = messageContent;
+  wire({ stats, welcome, membersIntent, messageContent });
   await client.login(env.discordToken);
 }
 

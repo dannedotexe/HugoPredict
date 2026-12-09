@@ -11,10 +11,10 @@ module.exports = {
     const blocks = [
       { heading: 'Konto', icon: 'balance', body: 'Konto verknüpfen: in #verifizieren\n`/balance` Guthaben\n`/portfolio` Offene Positionen\n`/history` Transaktionen\n`/daily` Täglicher Bonus' },
       { heading: 'Prognosen', icon: 'open', body: '`/prognosen` Prognosen anzeigen\n`/leaderboard` Ranglisten\n`/vorschlag` Prognose vorschlagen' },
-      { heading: 'Hilfe', icon: 'support', body: 'Anfragen an den Support stellst du in #support.\n`/ping` Systemstatus' },
+      { heading: 'Hilfe', icon: 'support', body: 'Anfragen an den Support stellst du in #support.\n`/ping` Systemstatus\nRegelverstoß gesehen? Rechtsklick auf die Nachricht → Apps → **Nachricht melden**' },
     ];
     if (can('moderate')) {
-      blocks.push({ heading: 'Moderation', icon: 'moderator', body: '`/mod verwarnen` · `/mod timeout` · `/mod timeout-aufheben`\n`/mod kicken` · `/mod verlauf`\n`/mod bannen` · `/mod entbannen` · `/blacklist` (Discord + Website, Inhaber/Administrator)' });
+      blocks.push({ heading: 'Moderation', icon: 'moderator', body: '`/mod verwarnen` · `/mod verwarnung-aufheben` · `/mod timeout` · `/mod timeout-aufheben`\n`/mod kicken` · `/mod verlauf`\n`/mod bannen` (auch auf Zeit) · `/mod entbannen` · `/blacklist` (Discord + Website, Inhaber/Administrator)\n-# Verwarnungen zählen 30 Tage · 3 gültige → automatisch 30 Tage Bann' });
     }
     if (can('setup')) {
       blocks.push({ heading: 'Verwaltung', icon: 'admin', body: '`/aktualisieren` Panels veröffentlichen\n`/ankündigung` Ankündigung veröffentlichen\n`/aufräumen` Archiv und alte Kategorien löschen' });

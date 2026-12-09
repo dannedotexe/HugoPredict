@@ -24,7 +24,8 @@ const data = new SlashCommandBuilder()
     .addStringOption(reasonOption).addStringOption(paragraphOption(false)))
   .addSubcommand((s) => s.setName('timeout-aufheben').setDescription('Timeout vorzeitig beenden').addUserOption(userOption).addStringOption(reasonOption))
   .addSubcommand((s) => s.setName('kicken').setDescription('Person vom Server entfernen').addUserOption(userOption).addStringOption(reasonOption).addStringOption(paragraphOption(false)))
-  .addSubcommand((s) => s.setName('bannen').setDescription('Person dauerhaft ausschließen (nur Inhaber und Administrator)').addUserOption(userOption).addStringOption(reasonOption).addStringOption(paragraphOption(true))
+  .addSubcommand((s) => s.setName('bannen').setDescription('Person ausschließen – dauerhaft oder auf Zeit (nur Inhaber und Administrator)').addUserOption(userOption).addStringOption(reasonOption).addStringOption(paragraphOption(true))
+    .addIntegerOption((o) => o.setName('dauer').setDescription('Leer = dauerhaft, sonst entbannt der Bot automatisch').addChoices(...mod.BAN_DURATIONS))
     .addIntegerOption((o) => o.setName('nachrichten_loeschen').setDescription('Nachrichten der Person löschen').addChoices(...mod.BAN_DELETE)))
   .addSubcommand((s) => s.setName('entbannen').setDescription('Bann aufheben (nur Inhaber und Administrator)')
     .addStringOption((o) => o.setName('nutzer_id').setDescription('Discord-ID der Person').setRequired(true).setMinLength(15).setMaxLength(25))
@@ -86,6 +87,31 @@ module.exports = {
     const draft = { action, targetId: user.id, moderatorId: actor.id, reason, paragraph, durationMs, number: '…' };
     const auditReason = `${paragraph ? `§${paragraph} · ` : ''}${reason} – durch ${actor.user.username}`.slice(0, 512);
 
+    // Verwarnen und Bannen laufen über den gemeinsamen Ablauf (automatischer Bann ab 3 Verwarnungen, Zeitbann, Antrags-Knopf).
+    if (action === 'warn' || action === 'ban') {
+      let res;
+      try {
+        res = action === 'warn'
+          ? await deps.services.modActions.warn(guild, user, { moderatorId: actor.id, reason, paragraph })
+          : await deps.services.modActions.ban(guild, user, {
+            moderatorId: actor.id, reason, paragraph, auditReason,
+            durationMs: interaction.options.getInteger('dauer') ?? null,
+            deleteSeconds: interaction.options.getInteger('nachrichten_loeschen') ?? 0,
+          });
+      } catch (err) {
+        deps.logger.warn(`/mod ${sub} fehlgeschlagen:`, err.message);
+        return replyPrivate(interaction, { embeds: [embeds.error('Aktion fehlgeschlagen', `Discord hat die Aktion abgelehnt: ${err.message}`)] });
+      }
+      const past = action === 'ban' && res.entry.durationMs ? `für ${mod.humanDuration(res.entry.durationMs)} gebannt` : mod.ACTIONS[action].past;
+      const e = embeds.success(`Fall #${res.entry.number} angelegt`, `<@${user.id}> wurde ${past}.`);
+      if (action === 'warn') {
+        const n = mod.activeWarnings(deps.store, guild.id, user.id).length;
+        e.addFields({ name: 'Gültige Verwarnungen', value: res.banned ? `${mod.ESCALATE_AT} erreicht → automatisch 30 Tage gebannt (Fall #${res.banned.number})` : `${n} von ${mod.ESCALATE_AT}`, inline: false });
+      }
+      if (res.dm === false) e.addFields({ name: 'Hinweis', value: 'Die Person konnte nicht per Direktnachricht informiert werden.', inline: false });
+      return replyPrivate(interaction, { embeds: [e] });
+    }
+
     // Vor Kick/Bann benachrichtigen – danach ist keine Direktnachricht mehr möglich.
     let dm = null;
     const notify = async () => {
@@ -104,6 +130,7 @@ module.exports = {
         const ban = await guild.bans.fetch(user.id).catch(() => null);
         if (!ban) return replyPrivate(interaction, { embeds: [embeds.info('Kein Bann', 'Diese Person ist nicht gebannt.')] });
         await guild.members.unban(user.id, auditReason);
+        mod.clearTempBan(deps.store, guild.id, user.id);
       }
       if (['warn', 'timeout'].includes(action)) await notify();
     } catch (err) {

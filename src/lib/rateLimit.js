@@ -64,6 +64,8 @@ const LIMITS = {
   vote: { limit: 20, windowMs: 60_000 },
   setup: { limit: 2, windowMs: 60_000 },
   moderate: { limit: 15, windowMs: 60_000 },
+  report: { limit: 3, windowMs: 10 * 60_000 },
+  appeal: { limit: 3, windowMs: 10 * 60_000 },
 };
 
 module.exports = { RateLimiter, LockSet, LIMITS };
